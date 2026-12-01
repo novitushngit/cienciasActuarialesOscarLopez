@@ -23,7 +23,6 @@ except FileNotFoundError:
     st.error("⚠️ No se encontraron los archivos del modelo en el repositorio.")
     st.stop()
 
-# Respaldo automático de costos si se usa el model_metadata.json anterior
 costos_base = meta.get("kmeans", {}).get(
     "costo_promedio_por_riesgo",
     {"Bajo": 6389.39, "Medio": 12881.89, "Alto": 40844.64},
@@ -112,8 +111,15 @@ with col_res:
     )
     
     riesgo_predicho = modelo_svm.predict(datos_cliente)[0]
-    probabilidades = modelo_svm.predict_proba(datos_cliente)[0]
     clases = modelo_svm.classes_
+    
+    # Soporta modelos con probability=True y modelos sin probability=True (fallback softmax)
+    if hasattr(modelo_svm, "predict_proba"):
+        probabilidades = modelo_svm.predict_proba(datos_cliente)[0]
+    else:
+        scores = modelo_svm.decision_function(datos_cliente)[0]
+        exp_scores = np.exp(scores - np.max(scores))
+        probabilidades = exp_scores / exp_scores.sum()
     
     costos_vec = np.array([costos_base[c] for c in clases])
     prima_pura_anual = float(probabilidades @ costos_vec)
