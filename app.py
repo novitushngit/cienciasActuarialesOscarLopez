@@ -4,16 +4,12 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
-# Configuración de la página
 st.set_page_config(
     page_title="Cotizador Actuarial de Seguros Médicos",
     page_icon="🛡️",
     layout="wide",
 )
 
-# ==============================================================================
-# CARGA DE MODELO Y METADATOS (CON CACHÉ PARA RENDIMIENTO)
-# ==============================================================================
 @st.cache_resource
 def cargar_artefactos():
     modelo = joblib.load("modelo_svm_riesgo.joblib")
@@ -24,15 +20,15 @@ def cargar_artefactos():
 try:
     modelo_svm, meta = cargar_artefactos()
 except FileNotFoundError:
-    st.error(
-        "⚠️ No se encontraron los archivos 'modelo_svm_riesgo.joblib' o 'model_metadata.json'. "
-        "Asegúrate de colocar 'app.py' en la misma carpeta donde exportaste los modelos."
-    )
+    st.error("⚠️ No se encontraron los archivos del modelo en el repositorio.")
     st.stop()
 
-# ==============================================================================
-# ENCABEZADO Y BARRA LATERAL (PARÁMETROS ACTUARIALES)
-# ==============================================================================
+# Respaldo automático de costos si se usa el model_metadata.json anterior
+costos_base = meta.get("kmeans", {}).get(
+    "costo_promedio_por_riesgo",
+    {"Bajo": 6389.39, "Medio": 12881.89, "Alto": 40844.64},
+)
+
 st.title("🛡️ Cotizador Actuarial de Riesgo Médico")
 st.markdown(
     "Evaluación de perfil de riesgo mediante **Segmentación K-Means + Clasificación SVM** "
@@ -56,12 +52,9 @@ with st.sidebar:
     st.write(f"**Accuracy Test (SVM):** {meta['svm']['accuracy_test']:.2%}")
     st.write(f"**Silhouette (K-Means):** {meta['kmeans']['silhouette']}")
     st.write("**Costos Base por Segmento:**")
-    for nivel, costo in meta["kmeans"]["costo_promedio_por_riesgo"].items():
+    for nivel, costo in costos_base.items():
         st.write(f"- Riesgo {nivel}: **${costo:,.2f}**")
 
-# ==============================================================================
-# FORMULARIO DE INGRESO DE DATOS DEL PROSPECTO
-# ==============================================================================
 col_form, col_res = st.columns([1, 1.3], gap="large")
 
 with col_form:
@@ -80,7 +73,6 @@ with col_form:
     with col_alt:
         altura = st.number_input("Estatura (m)", min_value=1.30, max_value=2.20, value=1.70, step=0.01)
     
-    # Cálculo automático de BMI
     bmi = round(peso / (altura ** 2), 2)
     estado_bmi = "Obesidad" if bmi >= 30 else ("Sobrepeso" if bmi >= 25 else "Normal")
     st.info(f"**IMC (BMI) Calculado:** {bmi} kg/m² ({estado_bmi})")
@@ -105,13 +97,9 @@ with col_form:
         }[x],
     )
 
-# ==============================================================================
-# CÁLCULO ACTUARIAL Y VISUALIZACIÓN DE RESULTADOS
-# ==============================================================================
 with col_res:
     st.subheader("📋 Resultado de la Cotización")
     
-    # Construir DataFrame exactamente con las 6 columnas que espera el SVM
     datos_cliente = pd.DataFrame(
         [{
             "age": edad,
@@ -123,29 +111,24 @@ with col_res:
         }]
     )
     
-    # Predicción de clase y vector de probabilidades
     riesgo_predicho = modelo_svm.predict(datos_cliente)[0]
     probabilidades = modelo_svm.predict_proba(datos_cliente)[0]
     clases = modelo_svm.classes_
     
-    # Cálculo de Prima Pura (Esperanza Matemática)
-    costos_vec = np.array([meta["kmeans"]["costo_promedio_por_riesgo"][c] for c in clases])
+    costos_vec = np.array([costos_base[c] for c in clases])
     prima_pura_anual = float(probabilidades @ costos_vec)
     
-    # Cálculo de Prima Comercial con recargos
     factor_recargo = 1 + (recargo_gastos / 100) + (margen_utilidad / 100)
     prima_comercial_anual = prima_pura_anual * factor_recargo
     prima_comercial_mensual = prima_comercial_anual / 12
     
-    # Tarjeta de alerta visual según nivel de riesgo
     if riesgo_predicho == "Bajo":
-        st.success(f"### Nivel de Riesgo Asignado: **BAJO** 🟢")
+        st.success("### Nivel de Riesgo Asignado: **BAJO** 🟢")
     elif riesgo_predicho == "Medio":
-        st.warning(f"### Nivel de Riesgo Asignado: **MEDIO** 🟡")
+        st.warning("### Nivel de Riesgo Asignado: **MEDIO** 🟡")
     else:
-        st.error(f"### Nivel de Riesgo Asignado: **ALTO** 🔴")
+        st.error("### Nivel de Riesgo Asignado: **ALTO** 🔴")
         
-    # KPIs financieros
     kpi1, kpi2, kpi3 = st.columns(3)
     kpi1.metric("Prima Pura Anual", f"${prima_pura_anual:,.2f}")
     kpi2.metric("Prima Comercial Anual", f"${prima_comercial_anual:,.2f}")
@@ -153,7 +136,6 @@ with col_res:
     
     st.divider()
     
-    # Desglose de probabilidades del modelo SVM
     st.markdown("#### Distribución de Probabilidad por Segmento")
     df_probs = pd.DataFrame({
         "Nivel de Riesgo": clases,
